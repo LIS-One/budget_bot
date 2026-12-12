@@ -950,6 +950,12 @@ def read_workbook(path: Path, user_id: int, fallback_currency: str = "₪") -> t
 # ---------------------------------------------------------------------------------------------
 # Хранилище
 # ---------------------------------------------------------------------------------------------
+def export_filename(name: str, now) -> str:
+    """Имя файла для выгрузки: budget_Имя_2026-09-27.xlsx."""
+    safe = re.sub(r"[^\w-]+", "_", name, flags=re.UNICODE).strip("_") or "budget"
+    return f"budget_{safe}_{now:%Y-%m-%d}.xlsx"
+
+
 class ExcelStore:
     def __init__(self, data_dir: Path, default_currency: str = "₪"):
         self.users_dir = data_dir / "users"

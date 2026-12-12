@@ -1,4 +1,4 @@
-"""Фоновые задачи: ежедневная обработка регулярных платежей и еженедельная сводка."""
+"""Фоновые задачи: ежедневная обработка регулярных платежей, еженедельная сводка и выгрузка на почту."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 from telegram.error import Forbidden
 from telegram.ext import Application, ContextTypes
 
-from . import finance, fmt, reports
+from . import finance, fmt, mailer, reports
 from .fmt import esc
 from .handlers.common import kb
 from .handlers.views import summary_markup
@@ -116,6 +116,11 @@ async def run_weekly(app: Application) -> None:
         except Exception:  # noqa: BLE001
             log.exception("weekly job: ошибка у пользователя %s", user_id)
         await asyncio.sleep(0.05)
+    if s.cfg.email is not None:
+        try:
+            await mailer.export_to_email(s)
+        except Exception:  # noqa: BLE001 - почта не должна ломать сводки
+            log.exception("weekly job: не удалось отправить выгрузку на почту")
 
 
 async def run_reminders(app: Application) -> None:

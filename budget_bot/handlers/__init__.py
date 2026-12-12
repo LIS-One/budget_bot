@@ -66,6 +66,7 @@ COMMANDS = [
     ("balance", "Счёт и карты", views.show_balance),
     ("history", "История операций", views.show_history),
     ("excel", "Скачать Excel-таблицу", excel_io.export_excel),
+    ("mailexport", "Отправить Excel на почту", excel_io.mail_export),
     ("partner", "Пара: бюджет партнёра", partner.show_partner),
     ("settings", "Настройки", settings.show_settings),
     ("undo", "Отменить последнюю запись", entries.undo),
@@ -145,6 +146,7 @@ def register(app: Application) -> None:
     app.add_handler(CallbackQueryHandler(_callback(partner.on_partner), pattern=r"^pr\|"))
     app.add_handler(CallbackQueryHandler(_callback(partner.on_partner_view), pattern=r"^pv\|"))
     app.add_handler(CallbackQueryHandler(_callback(excel_io.on_import), pattern=r"^xl\|"))
+    app.add_handler(CallbackQueryHandler(_callback(excel_io.mail_export), pattern=r"^xm\|"))
     app.add_handler(CallbackQueryHandler(_callback(settings.on_reminder), pattern=r"^rm\|"))
     app.add_handler(MessageHandler(private & filters.Document.ALL, guarded(excel_io.on_document)))
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, on_text))

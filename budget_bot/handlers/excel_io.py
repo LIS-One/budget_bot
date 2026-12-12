@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import re
+import logging
 
 from telegram import Update
 
-from .. import fmt
-from ..excel_store import WorkbookError, read_workbook
+from .. import fmt, mailer
+from ..excel_store import WorkbookError, export_filename, read_workbook
 from ..fmt import esc
 from .common import Ctx, answer, kb, load, need_setup, show, svc
 
+log = logging.getLogger(__name__)
 MAX_UPLOAD = 5 * 1024 * 1024
-
-
-def _filename(name: str, now) -> str:
-    safe = re.sub(r"[^\w-]+", "_", name, flags=re.UNICODE).strip("_") or "budget"
-    return f"budget_{safe}_{now:%Y-%m-%d}.xlsx"
 
 
 async def export_excel(update: Update, context: Ctx) -> None:
@@ -27,13 +23,44 @@ async def export_excel(update: Update, context: Ctx) -> None:
         return
     now = s.now()
     s.store.save(data, now)  # пересобрать «Сводку» на сегодня
+    mail = s.cfg.email is not None and data.user_id in s.cfg.email.user_ids
     with s.store.path(data.user_id).open("rb") as fh:
         await context.bot.send_document(
-            update.effective_chat.id, fh, filename=_filename(data.profile.name, now),
+            update.effective_chat.id, fh, filename=export_filename(data.profile.name, now),
             caption=("📁 Твоя таблица бюджета — открывается в Excel, Google Таблицах и Numbers.\n"
                      "✏️ Можно поправить данные и прислать файл обратно — я покажу, что изменилось, "
                      "и загружу после подтверждения."),
+            reply_markup=kb([[("📧 Отправить на почту", "xm|send")]]) if mail else None,
         )
+
+
+async def mail_export(update: Update, context: Ctx) -> None:
+    """/mailexport и кнопка «📧 Отправить на почту»: то же письмо, что уходит раз в неделю."""
+    s = svc(context)
+    if update.callback_query:
+        await answer(update)
+    message = update.effective_message
+    email = s.cfg.email
+    if email is None:
+        await message.reply_text("📧 Отправка на почту выключена: в .env на сервере не задан EXPORT_EMAIL.")
+        return
+    if update.effective_user.id not in email.user_ids:
+        await message.reply_text("📧 Твоя таблица не входит в выгрузку на почту (EXPORT_USER_IDS на сервере).")
+        return
+    if load(context, update.effective_user.id) is None:
+        await need_setup(update, context)
+        return
+    try:
+        result = await mailer.export_to_email(s)
+    except Exception as exc:  # noqa: BLE001 - показываем причину, чтобы было что чинить в .env
+        log.exception("выгрузка на почту по команде не удалась")
+        await message.reply_text(f"⚠️ Не получилось отправить письмо: <code>{esc(type(exc).__name__)}: "
+                                 f"{esc(str(exc))[:300]}</code>\nПроверь SMTP_* в .env на сервере.")
+        return
+    files = "\n".join(f"• {esc(name)}" for name in result.files)
+    await message.reply_text(f"📧 Отправил на {esc(mailer.mask(email.to))}\n"
+                             f"Тема: <b>{esc(result.subject)}</b>\n{files}\n"
+                             f"<i>Автоматически письмо уходит {s.cfg.summary_days} в {s.cfg.summary_time:%H:%M}.</i>")
 
 
 async def on_document(update: Update, context: Ctx) -> None:

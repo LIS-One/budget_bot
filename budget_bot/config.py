@@ -26,6 +26,19 @@ class ConfigError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class EmailExport:
+    """Еженедельная выгрузка Excel на почту (включается переменной EXPORT_EMAIL)."""
+
+    to: str
+    host: str
+    port: int
+    user: str
+    password: str
+    sender: str
+    user_ids: frozenset[int]  # чьи таблицы уходят в письмо
+
+
+@dataclass(frozen=True)
 class Config:
     bot_token: str
     data_dir: Path
@@ -36,6 +49,7 @@ class Config:
     daily_time: time
     allowed_user_ids: frozenset[int]
     log_level: str = "INFO"
+    email: EmailExport | None = None
 
     @property
     def summary_days(self) -> str:
@@ -54,14 +68,14 @@ def _parse_time(value: str, name: str) -> time:
         raise ConfigError(f"{name} должно быть в формате ЧЧ:ММ, получено {value!r}") from exc
 
 
-def _parse_ids(value: str) -> frozenset[int]:
+def _parse_ids(value: str, name: str = "ALLOWED_USER_IDS") -> frozenset[int]:
     ids = set()
     for part in value.replace(";", ",").split(","):
         part = part.strip()
         if not part:
             continue
         if not part.lstrip("-").isdigit():
-            raise ConfigError(f"ALLOWED_USER_IDS: {part!r} — не число")
+            raise ConfigError(f"{name}: {part!r} — не число")
         ids.add(int(part))
     return frozenset(ids)
 
@@ -89,6 +103,7 @@ def load_config(env_file: str | os.PathLike | None = ".env", require_token: bool
     if weekday_raw not in WEEKDAYS:
         raise ConfigError(f"SUMMARY_WEEKDAY: ожидается sun/mon/.../sat, получено {weekday_raw!r}")
 
+    allowed = _parse_ids(os.getenv("ALLOWED_USER_IDS", ""))
     return Config(
         bot_token=token,
         data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser().resolve(),
@@ -97,6 +112,37 @@ def load_config(env_file: str | os.PathLike | None = ".env", require_token: bool
         summary_weekday=WEEKDAYS[weekday_raw],
         summary_time=_parse_time(os.getenv("SUMMARY_TIME", "09:00"), "SUMMARY_TIME"),
         daily_time=_parse_time(os.getenv("DAILY_JOB_TIME", "08:00"), "DAILY_JOB_TIME"),
-        allowed_user_ids=_parse_ids(os.getenv("ALLOWED_USER_IDS", "")),
+        allowed_user_ids=allowed,
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",
+        email=_load_email(allowed),
+    )
+
+
+def _load_email(allowed: frozenset[int]) -> EmailExport | None:
+    to = os.getenv("EXPORT_EMAIL", "").strip()
+    if not to:
+        return None
+    if "@" not in to:
+        raise ConfigError(f"EXPORT_EMAIL: {to!r} не похоже на адрес почты")
+    user = os.getenv("SMTP_USER", "").strip()
+    password = os.getenv("SMTP_PASSWORD", "").strip().replace(" ", "")  # пароль приложения Google пишут с пробелами
+    if not user or not password:
+        raise ConfigError("Задан EXPORT_EMAIL, но не заданы SMTP_USER и SMTP_PASSWORD.")
+    port_raw = os.getenv("SMTP_PORT", "587").strip() or "587"
+    if not port_raw.isdigit():
+        raise ConfigError(f"SMTP_PORT: ожидается число, получено {port_raw!r}")
+    ids = _parse_ids(os.getenv("EXPORT_USER_IDS", ""), "EXPORT_USER_IDS")
+    if not ids:
+        if len(allowed) != 1:
+            raise ConfigError("Задан EXPORT_EMAIL: укажи в EXPORT_USER_IDS, чьи таблицы отправлять "
+                              "(Telegram ID через запятую).")
+        ids = allowed
+    return EmailExport(
+        to=to,
+        host=os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com",
+        port=int(port_raw),
+        user=user,
+        password=password,
+        sender=os.getenv("SMTP_FROM", "").strip() or user,
+        user_ids=ids,
     )
